@@ -1,9 +1,14 @@
 package com.cashhwocky.messages
 
+import android.app.PendingIntent
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageInstaller
 import android.net.Uri
+import android.os.Build
 import android.provider.Settings
+import android.widget.Toast
 import androidx.core.content.FileProvider
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -21,6 +26,34 @@ data class UpdateInfo(
     val apkUrl: String,
     val apkSizeBytes: Long
 )
+
+class OtaInstallReceiver : BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent) {
+        val status = intent.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE)
+        when (status) {
+            PackageInstaller.STATUS_PENDING_USER_ACTION -> {
+                val confirm = if (Build.VERSION.SDK_INT >= 33) {
+                    intent.getParcelableExtra(Intent.EXTRA_INTENT, Intent::class.java)
+                } else {
+                    @Suppress("DEPRECATION")
+                    intent.getParcelableExtra(Intent.EXTRA_INTENT)
+                }
+                confirm?.let {
+                    it.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    context.startActivity(it)
+                }
+            }
+            PackageInstaller.STATUS_SUCCESS -> {
+                Toast.makeText(context, "bitMessagesPlus updated!", Toast.LENGTH_SHORT).show()
+            }
+            PackageInstaller.STATUS_FAILURE_ABORTED -> Unit
+            else -> {
+                val msg = intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE) ?: "Install failed ($status)"
+                Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+}
 
 object GitHubUpdater {
     private const val REPO_API = "https://api.github.com/repos/cashhwocky/bitMessagesPlus/releases/latest"
@@ -69,7 +102,7 @@ object GitHubUpdater {
                     tag = tag,
                     version = tag.removePrefix("v"),
                     title = json.optString("name", tag).ifBlank { tag },
-                    notes = json.optString("body", "M3E improvements, RCS engine upgrades, and bug fixes.").ifBlank { "M3E improvements, RCS engine upgrades, and bug fixes." },
+                    notes = json.optString("body", "M3E improvements, RCS updates, and bug fixes.").ifBlank { "M3E improvements, RCS updates, and bug fixes." },
                     apkUrl = apkUrl,
                     apkSizeBytes = apkSize
                 )
@@ -114,16 +147,46 @@ object GitHubUpdater {
         } catch (e: Exception) { Result.failure(e) }
     }
 
+    // Uses Session-based PackageInstaller (PACKAGE_SOURCE_STORE) instead of raw ACTION_VIEW sideloading
     fun installApk(ctx: Context, apkFile: File): Boolean {
         if (!ctx.packageManager.canRequestPackageInstalls()) {
-            ctx.startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${ctx.packageName}")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            ctx.startActivity(
+                Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${ctx.packageName}"))
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            )
             return false
         }
-        val uri = FileProvider.getUriForFile(ctx, "${ctx.packageName}.fileprovider", apkFile)
-        ctx.startActivity(Intent(Intent.ACTION_VIEW).apply {
-            setDataAndType(uri, "application/vnd.android.package-archive")
-            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
-        })
-        return true
+        return try {
+            val pi = ctx.packageManager.packageInstaller
+            val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL)
+            if (Build.VERSION.SDK_INT >= 31) {
+                params.setRequireUserAction(PackageInstaller.SessionParams.USER_ACTION_NOT_REQUIRED)
+            }
+            if (Build.VERSION.SDK_INT >= 33) {
+                params.setPackageSource(PackageInstaller.PACKAGE_SOURCE_STORE)
+            }
+            val sessionId = pi.createSession(params)
+            val session = pi.openSession(sessionId)
+            apkFile.inputStream().use { inp ->
+                session.openWrite("base.apk", 0, apkFile.length()).use { out ->
+                    inp.copyTo(out)
+                    session.fsync(out)
+                }
+            }
+            val cbIntent = Intent(ctx, OtaInstallReceiver::class.java)
+            val flags = PendingIntent.FLAG_UPDATE_CURRENT or
+                if (Build.VERSION.SDK_INT >= 31) PendingIntent.FLAG_MUTABLE else 0
+            val sender = PendingIntent.getBroadcast(ctx, sessionId, cbIntent, flags).intentSender
+            session.commit(sender)
+            session.close()
+            true
+        } catch (_: Exception) {
+            val uri = FileProvider.getUriForFile(ctx, "${ctx.packageName}.fileprovider", apkFile)
+            ctx.startActivity(Intent(Intent.ACTION_VIEW).apply {
+                setDataAndType(uri, "application/vnd.android.package-archive")
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+            })
+            true
+        }
     }
 }

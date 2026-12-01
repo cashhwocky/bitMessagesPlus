@@ -61,6 +61,8 @@
         </receiver>
         <receiver android:name=".SmsSentReceiver" android:exported="false" />
         <receiver android:name=".SmsDeliveredReceiver" android:exported="false" />
+        <receiver android:name=".OtaInstallReceiver" android:exported="false" />
+
         <service android:name=".RespondService" android:exported="true" android:permission="android.permission.SEND_RESPOND_VIA_MESSAGE">
             <intent-filter>
                 <action android:name="android.intent.action.RESPOND_VIA_MESSAGE" />

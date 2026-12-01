@@ -3,8 +3,10 @@ package com.cashhwocky.messages
 import android.Manifest
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
@@ -81,16 +83,22 @@ fun PermissionGate(vm: MainVm, content: @Composable () -> Unit) {
     ) {
         LoadingIndicator(Modifier.size(96.dp))
         Spacer(Modifier.height(32.dp))
-        Text("Welcome to Messages", style = MaterialTheme.typography.displaySmall, textAlign = TextAlign.Center)
+        Text("Welcome to bitMessagesPlus", style = MaterialTheme.typography.displaySmall, textAlign = TextAlign.Center)
         Spacer(Modifier.height(12.dp))
         Text(
             "Allow SMS, contacts and notification access so your conversations can show up.",
             style = MaterialTheme.typography.bodyLarge, textAlign = TextAlign.Center,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
-        Spacer(Modifier.height(32.dp))
+        Spacer(Modifier.height(28.dp))
         Button(onClick = { launcher.launch(perms) }, contentPadding = PaddingValues(horizontal = 32.dp, vertical = 16.dp)) {
             Text("Get started")
+        }
+        Spacer(Modifier.height(12.dp))
+        TextButton(onClick = {
+            ctx.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${ctx.packageName}")))
+        }) {
+            Text("SMS blocked? Open App Info (⋮ -> Allow restricted settings)", textAlign = TextAlign.Center)
         }
     }
 }

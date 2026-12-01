@@ -8,6 +8,7 @@ import android.provider.Settings
 import android.provider.Telephony
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -60,6 +61,7 @@ fun SettingsScreen(vm: MainVm, onBack: () -> Unit) {
     val p = vm.prefs
     val sb = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
     var isDefault by remember { mutableStateOf(Telephony.Sms.getDefaultSmsPackage(ctx) == ctx.packageName) }
+    var showAdvancedRcs by remember { mutableStateOf(false) }
     var showMautrixDialog by remember { mutableStateOf(false) }
     var showBitRcsDialog by remember { mutableStateOf(false) }
 
@@ -80,7 +82,7 @@ fun SettingsScreen(vm: MainVm, onBack: () -> Unit) {
     ) { pad ->
         Column(Modifier.padding(pad).verticalScroll(rememberScrollState()).padding(bottom = 36.dp)) {
 
-            Group("Software Updates (OTA)") {
+            Group("Software Updates (Session OTA)") {
                 Row2(
                     title = "Check for updates",
                     sub = vm.updateStatus,
@@ -102,70 +104,80 @@ fun SettingsScreen(vm: MainVm, onBack: () -> Unit) {
                 ) { p.autoCheckUpdates.set(it) }
             }
 
-            Group("RCS Engines (All Methods)") {
+            Group("RCS (Android & iPhone)") {
                 SwitchRow(
-                    title = "1. Live Carrier RCS Bridge",
-                    sub = "Pairs with Google Messages session for E2EE RCS, iPhone RCS & read receipts",
+                    title = "Enable RCS Chats (Zero-Key)",
+                    sub = "Activates Android & iPhone RCS with read receipts—no API keys needed (pairs once with Google Messages)",
                     checked = p.rcsBridge.value
-                ) { p.rcsBridge.set(it) }
-
-                SwitchRow(
-                    title = "2. Root Jibe RCS DB Sync (Native UI)",
-                    sub = vm.rootStatus,
-                    checked = p.rcsRootSync.value
                 ) { enabled ->
-                    p.rcsRootSync.set(enabled)
-                    if (enabled) { vm.checkRootStatus(); vm.refresh() }
+                    p.rcsBridge.set(enabled)
+                    if (enabled) {
+                        vm.checkRootStatus()
+                    }
                 }
-
-                SwitchRow(
-                    title = "3. Direct AOSP IMS / priv-app Stack",
-                    sub = vm.aospStatus,
-                    checked = p.aospImsProbe.value
-                ) { enabled ->
-                    p.aospImsProbe.set(enabled)
-                    vm.runAospProbe()
-                }
-
-                SwitchRow(
-                    title = "4. Self-Hosted mautrix-gmessages Relay",
-                    sub = vm.mautrixStatus,
-                    checked = p.mautrixEnabled.value
-                ) { enabled ->
-                    p.mautrixEnabled.set(enabled)
-                    if (enabled && p.mautrixUrl.value.isBlank()) showMautrixDialog = true else if (enabled) vm.runMautrixTest()
-                }
-                Row2(
-                    title = "Configure mautrix Relay URL",
-                    sub = p.mautrixUrl.value.ifBlank { "Not configured (bypasses Play Integrity via spare device/server)" },
-                    onClick = { showMautrixDialog = true }
-                )
-
-                SwitchRow(
-                    title = "5. Zero-Google bitRCS IP Engine",
-                    sub = vm.bitRcsStatus,
-                    checked = p.bitRcsEnabled.value
-                ) { enabled ->
-                    p.bitRcsEnabled.set(enabled)
-                    if (enabled && (p.bitRcsUrl.value.isBlank() || p.myPhone.value.isBlank())) showBitRcsDialog = true else if (enabled) vm.runBitRcsTest()
-                }
-                Row2(
-                    title = "Configure bitRCS Backend & Number",
-                    sub = if (p.bitRcsUrl.value.isNotBlank()) "${p.bitRcsUrl.value} (${p.myPhone.value})" else "Set Firebase RTDB URL + your phone for instant ✓✓ Read receipts",
-                    onClick = { showBitRcsDialog = true }
-                )
-
                 SwitchRow(
                     title = "Carrier SMS Delivery Reports",
-                    sub = "Request carrier delivery confirmation (✓ Delivered) on outgoing SMS",
+                    sub = "Show ✓ Delivered checkmarks under SMS when carrier confirms delivery",
                     checked = p.deliveryReports.value
                 ) { p.deliveryReports.set(it) }
-
                 SwitchRow(
                     title = "Checkmarks under messages",
                     sub = "Single check when delivered, double check when read",
                     checked = p.showReceipts.value
                 ) { p.showReceipts.set(it) }
+
+                Row2(
+                    title = if (showAdvancedRcs) "Hide Advanced / Custom ROM RCS" else "Advanced / Custom ROM RCS",
+                    sub = "Root Jibe DB sync, AOSP priv-app IMS probe, mautrix relay, bitRCS IP",
+                    onClick = { showAdvancedRcs = !showAdvancedRcs }
+                )
+
+                AnimatedVisibility(showAdvancedRcs) {
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        SwitchRow(
+                            title = "Root Jibe RCS DB Sync (Native UI)",
+                            sub = vm.rootStatus,
+                            checked = p.rcsRootSync.value
+                        ) { enabled ->
+                            p.rcsRootSync.set(enabled)
+                            if (enabled) { vm.checkRootStatus(); vm.refresh() }
+                        }
+                        SwitchRow(
+                            title = "Direct AOSP IMS / priv-app Probe",
+                            sub = vm.aospStatus,
+                            checked = p.aospImsProbe.value
+                        ) { enabled ->
+                            p.aospImsProbe.set(enabled)
+                            vm.runAospProbe()
+                        }
+                        SwitchRow(
+                            title = "Self-Hosted mautrix-gmessages Relay",
+                            sub = vm.mautrixStatus,
+                            checked = p.mautrixEnabled.value
+                        ) { enabled ->
+                            p.mautrixEnabled.set(enabled)
+                            if (enabled && p.mautrixUrl.value.isBlank()) showMautrixDialog = true else if (enabled) vm.runMautrixTest()
+                        }
+                        Row2(
+                            title = "Configure mautrix Relay URL",
+                            sub = p.mautrixUrl.value.ifBlank { "Not configured" },
+                            onClick = { showMautrixDialog = true }
+                        )
+                        SwitchRow(
+                            title = "Zero-Google bitRCS IP Engine",
+                            sub = vm.bitRcsStatus,
+                            checked = p.bitRcsEnabled.value
+                        ) { enabled ->
+                            p.bitRcsEnabled.set(enabled)
+                            if (enabled && (p.bitRcsUrl.value.isBlank() || p.myPhone.value.isBlank())) showBitRcsDialog = true else if (enabled) vm.runBitRcsTest()
+                        }
+                        Row2(
+                            title = "Configure bitRCS Backend & Number",
+                            sub = if (p.bitRcsUrl.value.isNotBlank()) "${p.bitRcsUrl.value} (${p.myPhone.value})" else "Set custom RTDB URL + phone",
+                            onClick = { showBitRcsDialog = true }
+                        )
+                    }
+                }
             }
 
             Group("Default app") {
@@ -182,6 +194,15 @@ fun SettingsScreen(vm: MainVm, onBack: () -> Unit) {
                         }) { Text("Set") }
                     })
                 )
+                if (!isDefault) {
+                    Row2(
+                        title = "App Info (Unlock Restricted Settings)",
+                        sub = "If Android blocks Default SMS, tap ⋮ -> Allow restricted settings",
+                        onClick = {
+                            ctx.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${ctx.packageName}")))
+                        }
+                    )
+                }
             }
 
             Group("Appearance") {
@@ -225,7 +246,7 @@ fun SettingsScreen(vm: MainVm, onBack: () -> Unit) {
             }
 
             Group("About") {
-                Row2("bitMessagesPlus", "Version ${BuildConfig.VERSION_NAME} (Signed OTA)")
+                Row2("bitMessagesPlus", "Version ${BuildConfig.VERSION_NAME} (Session OTA)")
                 Row2("Source code", "github.com/cashhwocky/bitMessagesPlus", onClick = {
                     ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/cashhwocky/bitMessagesPlus")))
                 })
@@ -247,10 +268,8 @@ fun SettingsScreen(vm: MainVm, onBack: () -> Unit) {
             },
             confirmButton = {
                 TextButton(onClick = {
-                    p.mautrixUrl.set(urlIn.trim())
-                    p.mautrixToken.set(tokIn.trim())
-                    showMautrixDialog = false
-                    vm.runMautrixTest()
+                    p.mautrixUrl.set(urlIn.trim()); p.mautrixToken.set(tokIn.trim())
+                    showMautrixDialog = false; vm.runMautrixTest()
                 }) { Text("Save & Test") }
             },
             dismissButton = { TextButton(onClick = { showMautrixDialog = false }) { Text("Cancel") } }
@@ -265,17 +284,14 @@ fun SettingsScreen(vm: MainVm, onBack: () -> Unit) {
             title = { Text("Zero-Google bitRCS Setup") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    OutlinedTextField(urlIn, { urlIn = it }, label = { Text("Firebase RTDB URL") }, placeholder = { Text("https://your-app.firebaseio.com") }, singleLine = true)
-                    OutlinedTextField(numIn, { numIn = it }, label = { Text("Your Phone Number") }, placeholder = { Text("+12525551234") }, singleLine = true)
+                    OutlinedTextField(urlIn, { urlIn = it }, label = { Text("Firebase RTDB URL") }, singleLine = true)
+                    OutlinedTextField(numIn, { numIn = it }, label = { Text("Your Phone Number") }, singleLine = true)
                 }
             },
             confirmButton = {
                 TextButton(onClick = {
-                    p.bitRcsUrl.set(urlIn.trim())
-                    p.myPhone.set(numIn.trim())
-                    showBitRcsDialog = false
-                    vm.runBitRcsTest()
-                    vm.refresh()
+                    p.bitRcsUrl.set(urlIn.trim()); p.myPhone.set(numIn.trim())
+                    showBitRcsDialog = false; vm.runBitRcsTest(); vm.refresh()
                 }) { Text("Save & Test") }
             },
             dismissButton = { TextButton(onClick = { showBitRcsDialog = false }) { Text("Cancel") } }

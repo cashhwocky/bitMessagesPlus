@@ -1,7 +1,10 @@
 package com.cashhwocky.messages
 
+import android.Manifest
 import android.text.format.DateUtils
 import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.*
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -11,18 +14,24 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.Send
+import androidx.compose.material.icons.filled.Clear
+import androidx.compose.material.icons.filled.Contacts
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.MarkEmailRead
 import androidx.compose.material.icons.filled.MarkEmailUnread
 import androidx.compose.material.icons.filled.PushPin
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -35,11 +44,15 @@ import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 private val AvatarShapes = listOf(
@@ -127,7 +140,6 @@ fun ListScreen(
             contentPadding = PaddingValues(top = pad.calculateTopPadding() + 4.dp, bottom = pad.calculateBottomPadding() + 96.dp),
             verticalArrangement = Arrangement.spacedBy(if (compact) 4.dp else 6.dp)
         ) {
-            // Apple-style Big 6 Pinned Grid
             if (pinnedConvs.isNotEmpty()) {
                 item(key = "pinned_grid") {
                     AppleBigSixPinGrid(
@@ -211,7 +223,6 @@ fun ListScreen(
         }
     }
 
-    // Conversation Hold Menu
     if (menuConv != null) {
         val conv = menuConv!!
         val name = remember(conv.address) { SmsRepo.name(ctx, conv.address) }
@@ -412,19 +423,149 @@ fun SheetMenuButton(icon: ImageVector, label: String, tint: androidx.compose.ui.
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun NewChatScreen(onBack: () -> Unit, onStart: (String) -> Unit) {
-    var num by remember { mutableStateOf("") }
-    Scaffold(topBar = {
-        TopAppBar(title = { Text("New chat") },
-            navigationIcon = { IconButton(onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") } })
-    }) { pad ->
-        Column(Modifier.padding(pad).padding(24.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-            OutlinedTextField(
-                num, { num = it }, Modifier.fillMaxWidth(), label = { Text("Phone number") }, singleLine = true,
-                shape = RoundedCornerShape(20.dp),
-                keyboardOptions = KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Phone)
+    val ctx = LocalContext.current
+    var query by remember { mutableStateOf("") }
+    var draftText by remember { mutableStateOf("") }
+    var hasContactsPerm by remember { mutableStateOf(ContactsRepo.hasPermission(ctx)) }
+    var contacts by remember { mutableStateOf<List<ContactEntry>>(emptyList()) }
+
+    val contactPermLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        hasContactsPerm = granted
+    }
+
+    LaunchedEffect(hasContactsPerm, query) {
+        if (hasContactsPerm) {
+            contacts = withContext(Dispatchers.IO) { ContactsRepo.search(ctx, query) }
+        } else {
+            contacts = emptyList()
+        }
+    }
+
+    fun launchChat(target: String) {
+        val cleanNum = target.trim()
+        if (cleanNum.isBlank()) return
+        onStart(cleanNum)
+    }
+
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = { Text("New chat") },
+                navigationIcon = { IconButton(onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") } }
             )
-            Button(onClick = { onStart(num.trim()) }, enabled = num.isNotBlank(), modifier = Modifier.fillMaxWidth().height(56.dp)) {
-                Text("Start conversation")
+        }
+    ) { pad ->
+        Column(
+            Modifier
+                .fillMaxSize()
+                .padding(pad)
+                .navigationBarsPadding()
+                .imePadding()
+                .padding(horizontal = 16.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            OutlinedTextField(
+                value = query,
+                onValueChange = { query = it },
+                modifier = Modifier.fillMaxWidth(),
+                label = { Text("Search contact or enter number") },
+                leadingIcon = { Icon(Icons.Default.Search, null) },
+                trailingIcon = {
+                    if (query.isNotEmpty()) {
+                        IconButton(onClick = { query = "" }) {
+                            Icon(Icons.Default.Clear, "Clear search")
+                        }
+                    }
+                },
+                singleLine = true,
+                shape = RoundedCornerShape(22.dp),
+                keyboardOptions = KeyboardOptions(
+                    keyboardType = KeyboardType.Text,
+                    imeAction = ImeAction.Done
+                ),
+                keyboardActions = KeyboardActions(onDone = {
+                    val directNum = query.filter { it.isDigit() || it == '+' }
+                    if (directNum.length >= 3) launchChat(directNum)
+                })
+            )
+
+            OutlinedTextField(
+                value = draftText,
+                onValueChange = { draftText = it },
+                modifier = Modifier.fillMaxWidth(),
+                label = { Text("Quick message (optional)") },
+                shape = RoundedCornerShape(20.dp),
+                maxLines = 3
+            )
+
+            val typedDigits = query.filter { it.isDigit() || it == '+' }
+            if (typedDigits.length >= 3) {
+                Button(
+                    onClick = { launchChat(typedDigits) },
+                    modifier = Modifier.fillMaxWidth().height(52.dp),
+                    shape = RoundedCornerShape(18.dp)
+                ) {
+                    Icon(Icons.AutoMirrored.Filled.Send, null)
+                    Spacer(Modifier.width(8.dp))
+                    Text("Text $typedDigits")
+                }
+            }
+
+            if (!hasContactsPerm) {
+                Surface(
+                    color = MaterialTheme.colorScheme.secondaryContainer,
+                    shape = RoundedCornerShape(20.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        Modifier.padding(14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Icon(Icons.Default.Contacts, null, tint = MaterialTheme.colorScheme.onSecondaryContainer)
+                        Column(Modifier.weight(1f)) {
+                            Text("Contacts access off", fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSecondaryContainer)
+                            Text("Allow contacts to search names and text directly.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSecondaryContainer)
+                        }
+                        FilledTonalButton(onClick = { contactPermLauncher.launch(Manifest.permission.READ_CONTACTS) }) {
+                            Text("Allow")
+                        }
+                    }
+                }
+            } else {
+                Text(
+                    if (query.isBlank()) "Contacts (${contacts.size})" else "Matches (${contacts.size})",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.padding(start = 4.dp)
+                )
+                LazyColumn(
+                    modifier = Modifier.weight(1f).fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    items(contacts, key = { "${it.id}_${it.phone}" }) { entry ->
+                        Surface(
+                            shape = RoundedCornerShape(20.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainer,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(20.dp))
+                                .clickable { launchChat(entry.phone) }
+                        ) {
+                            Row(
+                                Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                Avatar(entry.name, 42.dp)
+                                Column(Modifier.weight(1f)) {
+                                    Text(entry.name, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Text("${entry.label} · ${entry.phone}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                }
+                            }
+                        }
+                    }
+                }
             }
         }
     }

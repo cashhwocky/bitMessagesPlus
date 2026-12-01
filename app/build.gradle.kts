@@ -10,8 +10,8 @@ android {
         applicationId = "com.cashhwocky.messages"
         minSdk = 26
         targetSdk = 36
-        versionCode = 1
-        versionName = "0.1-beta"
+        versionCode = 2
+        versionName = "0.2-beta"
     }
     buildTypes { release { isMinifyEnabled = false } }
     compileOptions {
@@ -25,6 +25,7 @@ dependencies {
     implementation(platform("androidx.compose:compose-bom:2025.05.01"))
     implementation("androidx.compose.material3:material3:1.4.0-alpha15")
     implementation("androidx.compose.material:material-icons-core")
+    implementation("androidx.compose.material:material-icons-extended")
     implementation("androidx.compose.ui:ui")
     implementation("androidx.compose.ui:ui-tooling-preview")
     implementation("androidx.graphics:graphics-shapes:1.0.1")

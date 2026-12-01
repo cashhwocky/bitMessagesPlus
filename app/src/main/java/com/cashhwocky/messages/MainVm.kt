@@ -19,6 +19,7 @@ class MainVm(private val app: Application) : AndroidViewModel(app) {
     var threads by mutableStateOf<List<Conv>>(emptyList())
     var msgs by mutableStateOf<List<Msg>>(emptyList())
     var loaded by mutableStateOf(false)
+    var forwardDraft by mutableStateOf("")
     private var curId = -1L
     private var curAddr = ""
 
@@ -59,7 +60,24 @@ class MainVm(private val app: Application) : AndroidViewModel(app) {
         }
     }
 
+    fun toggleRead(conv: Conv) = viewModelScope.launch {
+        withContext(Dispatchers.IO) {
+            if (conv.unread) SmsRepo.markRead(app, conv.id) else SmsRepo.markUnread(app, conv.id)
+        }
+        refresh()
+    }
+
+    fun deleteMessage(msgId: Long, onResult: (Boolean) -> Unit) = viewModelScope.launch {
+        val ok = withContext(Dispatchers.IO) { SmsRepo.deleteMessage(app, msgId) }
+        if (!ok) {
+            msgs = msgs.filterNot { it.id == msgId }
+        }
+        refresh()
+        onResult(ok)
+    }
+
     fun delete(id: Long) = viewModelScope.launch {
+        prefs.unpin(id)
         withContext(Dispatchers.IO) { SmsRepo.deleteThread(app, id) }
         refresh()
     }

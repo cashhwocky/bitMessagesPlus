@@ -1,10 +1,14 @@
 package com.cashhwocky.messages
 
 import android.text.format.DateUtils
+import android.widget.Toast
 import androidx.compose.animation.*
 import androidx.compose.animation.core.spring
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -14,18 +18,27 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.MarkEmailRead
+import androidx.compose.material.icons.filled.MarkEmailUnread
+import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
@@ -36,24 +49,42 @@ private val AvatarShapes = listOf(
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-fun Avatar(name: String, size: androidx.compose.ui.unit.Dp = 52.dp) {
+fun Avatar(name: String, size: androidx.compose.ui.unit.Dp = 52.dp, bigText: Boolean = false) {
     val polygon = remember(name) { AvatarShapes[Math.floorMod(name.hashCode(), AvatarShapes.size)] }
     val shape = polygon.toShape()
     val letter = name.firstOrNull { it.isLetter() }?.uppercase() ?: "#"
     Box(Modifier.size(size).clip(shape).background(MaterialTheme.colorScheme.tertiaryContainer), Alignment.Center) {
-        Text(letter, style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.onTertiaryContainer)
+        Text(
+            letter,
+            style = if (bigText) MaterialTheme.typography.headlineMedium else MaterialTheme.typography.titleLarge,
+            fontWeight = FontWeight.Bold,
+            color = MaterialTheme.colorScheme.onTertiaryContainer
+        )
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class, ExperimentalFoundationApi::class)
 @Composable
 fun ListScreen(vm: MainVm, onOpen: (Conv) -> Unit, onNew: () -> Unit, onSettings: () -> Unit) {
     val ctx = LocalContext.current
+    val haptics = LocalHapticFeedback.current
     val sb = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
     val state = rememberLazyListState()
     val expanded by remember { derivedStateOf { state.firstVisibleItemIndex == 0 } }
     val compact = vm.prefs.compact.value
     val previews = vm.prefs.previews.value
+
+    var menuConv by remember { mutableStateOf<Conv?>(null) }
+    var deleteConfirmConv by remember { mutableStateOf<Conv?>(null) }
+
+    val pinnedIds = vm.prefs.pinnedIds
+    val pinnedConvs = remember(vm.threads, pinnedIds) {
+        pinnedIds.mapNotNull { id -> vm.threads.find { it.id == id } }
+    }
+    val regularConvs = remember(vm.threads, pinnedIds) {
+        val pinSet = pinnedIds.toSet()
+        vm.threads.filterNot { it.id in pinSet }
+    }
 
     Scaffold(
         Modifier.nestedScroll(sb.nestedScrollConnection),
@@ -79,9 +110,24 @@ fun ListScreen(vm: MainVm, onOpen: (Conv) -> Unit, onNew: () -> Unit, onSettings
         LazyColumn(
             state = state, modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(top = pad.calculateTopPadding() + 4.dp, bottom = pad.calculateBottomPadding() + 96.dp),
-            verticalArrangement = Arrangement.spacedBy(if (compact) 2.dp else 4.dp)
+            verticalArrangement = Arrangement.spacedBy(if (compact) 4.dp else 6.dp)
         ) {
-            itemsIndexed(vm.threads, key = { _, c -> c.id }) { i, c ->
+            // Apple-style Big 6 Pinned Grid
+            if (pinnedConvs.isNotEmpty()) {
+                item(key = "pinned_grid") {
+                    AppleBigSixPinGrid(
+                        pinned = pinnedConvs,
+                        showPreviews = previews,
+                        onOpen = onOpen,
+                        onLongPress = { conv ->
+                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                            menuConv = conv
+                        }
+                    )
+                }
+            }
+
+            itemsIndexed(regularConvs, key = { _, c -> c.id }) { i, c ->
                 var shown by remember { mutableStateOf(!vm.prefs.anim.value) }
                 LaunchedEffect(Unit) { delay(minOf(i, 12) * 35L); shown = true }
                 AnimatedVisibility(
@@ -91,7 +137,17 @@ fun ListScreen(vm: MainVm, onOpen: (Conv) -> Unit, onNew: () -> Unit, onSettings
                 ) {
                     val name = remember(c.address) { SmsRepo.name(ctx, c.address) }
                     Surface(
-                        Modifier.padding(horizontal = 12.dp).fillMaxWidth().clip(RoundedCornerShape(24.dp)).clickable { onOpen(c) },
+                        Modifier
+                            .padding(horizontal = 12.dp)
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(24.dp))
+                            .combinedClickable(
+                                onClick = { onOpen(c) },
+                                onLongClick = {
+                                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    menuConv = c
+                                }
+                            ),
                         color = if (c.unread) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceContainer
                     ) {
                         Row(
@@ -123,6 +179,203 @@ fun ListScreen(vm: MainVm, onOpen: (Conv) -> Unit, onNew: () -> Unit, onSettings
                     }
                 }
             }
+        }
+    }
+
+    // Conversation Hold Menu
+    if (menuConv != null) {
+        val conv = menuConv!!
+        val name = remember(conv.address) { SmsRepo.name(ctx, conv.address) }
+        val isPinned = pinnedIds.contains(conv.id)
+        ModalBottomSheet(
+            onDismissRequest = { menuConv = null },
+            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh
+        ) {
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp, vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    modifier = Modifier.padding(bottom = 6.dp)
+                ) {
+                    Avatar(name, 42.dp)
+                    Column {
+                        Text(name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                        Text(conv.address, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+
+                SheetMenuButton(
+                    icon = Icons.Default.PushPin,
+                    label = if (isPinned) "Unpin from top" else "Pin to top (${pinnedIds.size}/6)",
+                    tint = MaterialTheme.colorScheme.primary
+                ) {
+                    val res = vm.prefs.togglePin(conv.id)
+                    val msg = when (res) {
+                        PinResult.PINNED -> "Pinned $name"
+                        PinResult.UNPINNED -> "Unpinned $name"
+                        PinResult.FULL -> "Max 6 pinned conversations"
+                    }
+                    Toast.makeText(ctx, msg, Toast.LENGTH_SHORT).show()
+                    menuConv = null
+                }
+
+                SheetMenuButton(
+                    icon = if (conv.unread) Icons.Default.MarkEmailRead else Icons.Default.MarkEmailUnread,
+                    label = if (conv.unread) "Mark as read" else "Mark as unread",
+                    tint = MaterialTheme.colorScheme.onSurface
+                ) {
+                    vm.toggleRead(conv)
+                    menuConv = null
+                }
+
+                SheetMenuButton(
+                    icon = Icons.Default.Delete,
+                    label = "Delete conversation",
+                    tint = MaterialTheme.colorScheme.error
+                ) {
+                    menuConv = null
+                    if (vm.prefs.confirmDelete.value) {
+                        deleteConfirmConv = conv
+                    } else {
+                        vm.delete(conv.id)
+                    }
+                }
+                Spacer(Modifier.height(16.dp))
+            }
+        }
+    }
+
+    if (deleteConfirmConv != null) {
+        val conv = deleteConfirmConv!!
+        val name = remember(conv.address) { SmsRepo.name(ctx, conv.address) }
+        AlertDialog(
+            onDismissRequest = { deleteConfirmConv = null },
+            title = { Text("Delete conversation?") },
+            text = { Text("This removes the whole conversation with $name.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    vm.delete(conv.id)
+                    deleteConfirmConv = null
+                }) { Text("Delete") }
+            },
+            dismissButton = {
+                TextButton(onClick = { deleteConfirmConv = null }) { Text("Cancel") }
+            }
+        )
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+fun AppleBigSixPinGrid(
+    pinned: List<Conv>,
+    showPreviews: Boolean,
+    onOpen: (Conv) -> Unit,
+    onLongPress: (Conv) -> Unit
+) {
+    val ctx = LocalContext.current
+    val rows = pinned.chunked(3)
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp)
+    ) {
+        rows.forEach { rowItems ->
+            Row(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceEvenly
+            ) {
+                rowItems.forEach { conv ->
+                    val name = remember(conv.address) { SmsRepo.name(ctx, conv.address) }
+                    Column(
+                        modifier = Modifier
+                            .width(102.dp)
+                            .clip(RoundedCornerShape(22.dp))
+                            .combinedClickable(
+                                onClick = { onOpen(conv) },
+                                onLongClick = { onLongPress(conv) }
+                            )
+                            .padding(vertical = 6.dp, horizontal = 4.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        Box(contentAlignment = Alignment.TopCenter) {
+                            Avatar(name = name, size = 78.dp, bigText = true)
+                            if (conv.unread && showPreviews && conv.snippet.isNotBlank()) {
+                                Surface(
+                                    shape = RoundedCornerShape(14.dp),
+                                    color = MaterialTheme.colorScheme.secondaryContainer,
+                                    shadowElevation = 4.dp,
+                                    modifier = Modifier
+                                        .offset(y = (-8).dp)
+                                        .widthIn(max = 96.dp)
+                                        .border(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.4f), RoundedCornerShape(14.dp))
+                                ) {
+                                    Text(
+                                        text = conv.snippet,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis,
+                                        fontSize = 10.sp,
+                                        lineHeight = 12.sp,
+                                        color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                    )
+                                }
+                            }
+                        }
+                        Spacer(Modifier.height(8.dp))
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.Center,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            if (conv.unread) {
+                                Box(
+                                    Modifier
+                                        .size(8.dp)
+                                        .background(MaterialTheme.colorScheme.primary, CircleShape)
+                                )
+                                Spacer(Modifier.width(5.dp))
+                            }
+                            Text(
+                                text = name,
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = if (conv.unread) FontWeight.Bold else FontWeight.Medium,
+                                color = if (conv.unread) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                textAlign = TextAlign.Center
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun SheetMenuButton(icon: ImageVector, label: String, tint: androidx.compose.ui.graphics.Color, onClick: () -> Unit) {
+    Surface(
+        shape = RoundedCornerShape(18.dp),
+        color = MaterialTheme.colorScheme.surfaceContainer,
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(18.dp))
+            .clickable { onClick() }
+    ) {
+        Row(
+            Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(22.dp))
+            Text(label, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium, color = tint)
         }
     }
 }

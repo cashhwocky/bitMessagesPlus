@@ -68,6 +68,27 @@ object SmsRepo {
         } catch (_: Exception) {}
     }
 
+    fun markUnread(ctx: Context, thread: Long) {
+        if (thread <= 0) return
+        try {
+            ctx.contentResolver.query(
+                Telephony.Sms.CONTENT_URI, arrayOf("_id"),
+                "thread_id=?", arrayOf(thread.toString()), "date DESC LIMIT 1"
+            )?.use { c ->
+                if (c.moveToFirst()) {
+                    val id = c.getLong(0)
+                    val v = ContentValues().apply { put("read", 0) }
+                    ctx.contentResolver.update(Uri.parse("content://sms/$id"), v, null, null)
+                }
+            }
+        } catch (_: Exception) {}
+    }
+
+    fun deleteMessage(ctx: Context, msgId: Long): Boolean = try {
+        if (msgId <= 0) false
+        else ctx.contentResolver.delete(Uri.parse("content://sms/$msgId"), null, null) > 0
+    } catch (e: Exception) { false }
+
     fun deleteThread(ctx: Context, thread: Long): Boolean = try {
         ctx.contentResolver.delete(Uri.parse("content://sms/conversations/$thread"), null, null) >= 0
     } catch (e: Exception) { false }

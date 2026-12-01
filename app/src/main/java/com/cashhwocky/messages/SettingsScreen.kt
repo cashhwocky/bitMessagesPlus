@@ -60,6 +60,9 @@ fun SettingsScreen(vm: MainVm, onBack: () -> Unit) {
     val p = vm.prefs
     val sb = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
     var isDefault by remember { mutableStateOf(Telephony.Sms.getDefaultSmsPackage(ctx) == ctx.packageName) }
+    var showMautrixDialog by remember { mutableStateOf(false) }
+    var showBitRcsDialog by remember { mutableStateOf(false) }
+
     val roleLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
         isDefault = Telephony.Sms.getDefaultSmsPackage(ctx) == ctx.packageName
         vm.refresh()
@@ -75,39 +78,100 @@ fun SettingsScreen(vm: MainVm, onBack: () -> Unit) {
             )
         }
     ) { pad ->
-        Column(Modifier.padding(pad).verticalScroll(rememberScrollState()).padding(bottom = 32.dp)) {
-            Group("RCS & Read Receipts") {
+        Column(Modifier.padding(pad).verticalScroll(rememberScrollState()).padding(bottom = 36.dp)) {
+
+            Group("Software Updates (OTA)") {
+                Row2(
+                    title = "Check for updates",
+                    sub = vm.updateStatus,
+                    onClick = { vm.checkUpdates(manual = true) },
+                    trailing = {
+                        if (vm.checkingUpdate) {
+                            CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 2.5.dp)
+                        } else {
+                            FilledTonalButton(onClick = { vm.checkUpdates(manual = true) }) {
+                                Text(if (vm.updateInfo != null) "Update" else "Check")
+                            }
+                        }
+                    }
+                )
                 SwitchRow(
-                    title = "Live Carrier RCS Bridge",
-                    sub = "Pairs to Google Messages for true E2EE RCS, iPhone RCS, reactions & live read receipts",
+                    title = "Auto-check on launch",
+                    sub = "Show full-screen OTA update page when a new GitHub release drops",
+                    checked = p.autoCheckUpdates.value
+                ) { p.autoCheckUpdates.set(it) }
+            }
+
+            Group("RCS Engines (All Methods)") {
+                SwitchRow(
+                    title = "1. Live Carrier RCS Bridge",
+                    sub = "Pairs with Google Messages session for E2EE RCS, iPhone RCS & read receipts",
                     checked = p.rcsBridge.value
                 ) { p.rcsBridge.set(it) }
+
                 SwitchRow(
-                    title = "Root Jibe RCS Sync (Native UI)",
+                    title = "2. Root Jibe RCS DB Sync (Native UI)",
                     sub = vm.rootStatus,
                     checked = p.rcsRootSync.value
                 ) { enabled ->
                     p.rcsRootSync.set(enabled)
-                    if (enabled) {
-                        vm.checkRootStatus()
-                        vm.refresh()
-                    }
+                    if (enabled) { vm.checkRootStatus(); vm.refresh() }
                 }
+
+                SwitchRow(
+                    title = "3. Direct AOSP IMS / priv-app Stack",
+                    sub = vm.aospStatus,
+                    checked = p.aospImsProbe.value
+                ) { enabled ->
+                    p.aospImsProbe.set(enabled)
+                    vm.runAospProbe()
+                }
+
+                SwitchRow(
+                    title = "4. Self-Hosted mautrix-gmessages Relay",
+                    sub = vm.mautrixStatus,
+                    checked = p.mautrixEnabled.value
+                ) { enabled ->
+                    p.mautrixEnabled.set(enabled)
+                    if (enabled && p.mautrixUrl.value.isBlank()) showMautrixDialog = true else if (enabled) vm.runMautrixTest()
+                }
+                Row2(
+                    title = "Configure mautrix Relay URL",
+                    sub = p.mautrixUrl.value.ifBlank { "Not configured (bypasses Play Integrity via spare device/server)" },
+                    onClick = { showMautrixDialog = true }
+                )
+
+                SwitchRow(
+                    title = "5. Zero-Google bitRCS IP Engine",
+                    sub = vm.bitRcsStatus,
+                    checked = p.bitRcsEnabled.value
+                ) { enabled ->
+                    p.bitRcsEnabled.set(enabled)
+                    if (enabled && (p.bitRcsUrl.value.isBlank() || p.myPhone.value.isBlank())) showBitRcsDialog = true else if (enabled) vm.runBitRcsTest()
+                }
+                Row2(
+                    title = "Configure bitRCS Backend & Number",
+                    sub = if (p.bitRcsUrl.value.isNotBlank()) "${p.bitRcsUrl.value} (${p.myPhone.value})" else "Set Firebase RTDB URL + your phone for instant ✓✓ Read receipts",
+                    onClick = { showBitRcsDialog = true }
+                )
+
                 SwitchRow(
                     title = "Carrier SMS Delivery Reports",
-                    sub = "Request delivery confirmations from carrier for outgoing SMS",
+                    sub = "Request carrier delivery confirmation (✓ Delivered) on outgoing SMS",
                     checked = p.deliveryReports.value
                 ) { p.deliveryReports.set(it) }
+
                 SwitchRow(
                     title = "Checkmarks under messages",
                     sub = "Single check when delivered, double check when read",
                     checked = p.showReceipts.value
                 ) { p.showReceipts.set(it) }
             }
+
             Group("Default app") {
                 Row2(
                     if (isDefault) "bitMessagesPlus is your default SMS app" else "Not your default SMS app",
-                    "Keep Google Messages default for Live RCS Bridge, or set bitMessagesPlus default for native SMS.",
+                    "Needed for native SMS sending, deleting, and carrier delivery reports.",
                     trailing = if (isDefault) null else ({
                         FilledTonalButton({
                             val i = if (Build.VERSION.SDK_INT >= 29)
@@ -119,6 +183,7 @@ fun SettingsScreen(vm: MainVm, onBack: () -> Unit) {
                     })
                 )
             }
+
             Group("Appearance") {
                 Surface(color = MaterialTheme.colorScheme.surfaceContainer) {
                     Column(Modifier.padding(16.dp).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -145,23 +210,75 @@ fun SettingsScreen(vm: MainVm, onBack: () -> Unit) {
                 SwitchRow("Compact conversation list", "Smaller rows, no previews", p.compact.value) { p.compact.set(it) }
                 SwitchRow("Animations", "Expressive transitions and list motion", p.anim.value) { p.anim.set(it) }
             }
+
             Group("Conversations") {
                 SwitchRow("Enter key sends", "Keyboard action button sends instead of new line", p.enterSends.value) { p.enterSends.set(it) }
                 SwitchRow("Show message previews", "In the list and in notifications", p.previews.value) { p.previews.set(it) }
                 SwitchRow("Confirm before deleting", null, p.confirmDelete.value) { p.confirmDelete.set(it) }
             }
+
             Group("Notifications") {
                 SwitchRow("Message notifications", null, p.notifications.value) { p.notifications.set(it) }
                 Row2("System notification settings", "Sound, vibration and channels", onClick = {
                     ctx.startActivity(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, ctx.packageName))
                 })
             }
+
             Group("About") {
-                Row2("bitMessagesPlus", "Version 0.3-rcs")
+                Row2("bitMessagesPlus", "Version ${BuildConfig.VERSION_NAME} (Signed OTA)")
                 Row2("Source code", "github.com/cashhwocky/bitMessagesPlus", onClick = {
                     ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/cashhwocky/bitMessagesPlus")))
                 })
             }
         }
+    }
+
+    if (showMautrixDialog) {
+        var urlIn by remember { mutableStateOf(p.mautrixUrl.value) }
+        var tokIn by remember { mutableStateOf(p.mautrixToken.value) }
+        AlertDialog(
+            onDismissRequest = { showMautrixDialog = false },
+            title = { Text("mautrix-gmessages Bridge") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    OutlinedTextField(urlIn, { urlIn = it }, label = { Text("Server URL (https://...)") }, singleLine = true)
+                    OutlinedTextField(tokIn, { tokIn = it }, label = { Text("Access Token (optional)") }, singleLine = true)
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    p.mautrixUrl.set(urlIn.trim())
+                    p.mautrixToken.set(tokIn.trim())
+                    showMautrixDialog = false
+                    vm.runMautrixTest()
+                }) { Text("Save & Test") }
+            },
+            dismissButton = { TextButton(onClick = { showMautrixDialog = false }) { Text("Cancel") } }
+        )
+    }
+
+    if (showBitRcsDialog) {
+        var urlIn by remember { mutableStateOf(p.bitRcsUrl.value) }
+        var numIn by remember { mutableStateOf(p.myPhone.value) }
+        AlertDialog(
+            onDismissRequest = { showBitRcsDialog = false },
+            title = { Text("Zero-Google bitRCS Setup") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    OutlinedTextField(urlIn, { urlIn = it }, label = { Text("Firebase RTDB URL") }, placeholder = { Text("https://your-app.firebaseio.com") }, singleLine = true)
+                    OutlinedTextField(numIn, { numIn = it }, label = { Text("Your Phone Number") }, placeholder = { Text("+12525551234") }, singleLine = true)
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    p.bitRcsUrl.set(urlIn.trim())
+                    p.myPhone.set(numIn.trim())
+                    showBitRcsDialog = false
+                    vm.runBitRcsTest()
+                    vm.refresh()
+                }) { Text("Save & Test") }
+            },
+            dismissButton = { TextButton(onClick = { showBitRcsDialog = false }) { Text("Cancel") } }
+        )
     }
 }

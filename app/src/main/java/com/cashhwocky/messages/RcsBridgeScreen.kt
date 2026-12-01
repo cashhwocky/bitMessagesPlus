@@ -2,10 +2,13 @@ package com.cashhwocky.messages
 
 import android.annotation.SuppressLint
 import android.content.Intent
+import android.graphics.Bitmap
 import android.net.Uri
+import android.view.ViewGroup
 import android.webkit.CookieManager
 import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
+import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebSettings
 import android.webkit.WebView
@@ -48,6 +51,9 @@ fun RcsBridgeScreen(
     var webViewRef by remember { mutableStateOf<WebView?>(null) }
     var fileCallback by remember { mutableStateOf<ValueCallback<Array<Uri>>?>(null) }
     var showHelp by remember { mutableStateOf(false) }
+    var isLoading by remember { mutableStateOf(true) }
+    var loadProgress by remember { mutableFloatStateOf(0.1f) }
+    var loadError by remember { mutableStateOf<String?>(null) }
 
     val filePicker = rememberLauncherForActivityResult(ActivityResultContracts.GetMultipleContents()) { uris ->
         fileCallback?.onReceiveValue(uris.toTypedArray())
@@ -62,6 +68,7 @@ fun RcsBridgeScreen(
         (function() {
             function applyM3() {
                 if (!document.head) return;
+                if (location.pathname.indexOf('/conversations') === -1) return;
                 let s = document.getElementById('bitmessages-m3e');
                 if (!s) {
                     s = document.createElement('style');
@@ -114,7 +121,11 @@ fun RcsBridgeScreen(
                     IconButton(onClick = { showHelp = !showHelp }) {
                         Icon(Icons.Default.HelpOutline, "RCS Setup Help")
                     }
-                    IconButton(onClick = { webViewRef?.reload() }) {
+                    IconButton(onClick = {
+                        loadError = null
+                        isLoading = true
+                        webViewRef?.reload()
+                    }) {
                         Icon(Icons.Default.Refresh, "Sync RCS")
                     }
                     IconButton(onClick = onOpenSettings) {
@@ -131,79 +142,163 @@ fun RcsBridgeScreen(
                 .navigationBarsPadding()
                 .imePadding()
         ) {
+            if (isLoading) {
+                LinearProgressIndicator(
+                    progress = { loadProgress },
+                    modifier = Modifier.fillMaxWidth().height(3.dp)
+                )
+            }
+
             AnimatedVisibility(showHelp) {
                 Surface(
                     color = cs.secondaryContainer,
                     shape = RoundedCornerShape(20.dp),
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp)
                 ) {
-                    Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Text("Real Carrier RCS Setup (30 sec)", fontWeight = FontWeight.Bold, color = cs.onSecondaryContainer)
+                    Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("RCS Bridge Controls", fontWeight = FontWeight.Bold, color = cs.onSecondaryContainer)
                         Text(
-                            "1. Keep Google Messages set as Default SMS with RCS Connected.\n2. Sign in with your Google Account below (or pair via Device Pairing).\n3. Tap the matching emoji prompt on your phone—gives real E2EE RCS, iPhone RCS, reactions & read double-checks.",
+                            "Sign in with Google or pair via QR code from a device with RCS connected in Google Messages.",
                             style = MaterialTheme.typography.bodySmall,
                             color = cs.onSecondaryContainer
                         )
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            FilledTonalButton(onClick = {
+                                showHelp = false
+                                loadError = null
+                                webViewRef?.loadUrl("https://messages.google.com/web/authentication")
+                            }) { Text("Pairing / Sign-In", fontSize = 12.sp) }
+                            FilledTonalButton(onClick = {
+                                showHelp = false
+                                loadError = null
+                                webViewRef?.loadUrl("https://messages.google.com/web/conversations")
+                            }) { Text("Open Chats", fontSize = 12.sp) }
+                        }
                     }
                 }
             }
 
-            AndroidView(
-                modifier = Modifier.weight(1f).fillMaxWidth().background(cs.background),
-                factory = { ctx ->
-                    WebView(ctx).apply {
-                        setBackgroundColor(cs.background.toArgb())
-                        CookieManager.getInstance().setAcceptCookie(true)
-                        CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
-
-                        settings.apply {
-                            javaScriptEnabled = true
-                            domStorageEnabled = true
-                            databaseEnabled = true
-                            allowFileAccess = true
-                            allowContentAccess = true
-                            loadWithOverviewMode = true
-                            useWideViewPort = true
-                            setSupportZoom(false)
-                            mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
-                            userAgentString = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
-                        }
-
-                        webViewClient = object : WebViewClient() {
-                            override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
-                                val host = request?.url?.host ?: return false
-                                if (host.endsWith("google.com") || host.endsWith("gstatic.com") || host.endsWith("googleapis.com")) {
-                                    return false
-                                }
-                                ctx.startActivity(Intent(Intent.ACTION_VIEW, request.url))
-                                return true
-                            }
-
-                            override fun onPageFinished(view: WebView?, url: String?) {
-                                super.onPageFinished(view, url)
-                                view?.evaluateJavascript(themeCssJs, null)
-                            }
-                        }
-
-                        webChromeClient = object : WebChromeClient() {
-                            override fun onShowFileChooser(
-                                webView: WebView?,
-                                callback: ValueCallback<Array<Uri>>?,
-                                fileChooserParams: FileChooserParams?
-                            ): Boolean {
-                                fileCallback?.onReceiveValue(null)
-                                fileCallback = callback
-                                filePicker.launch("*/*")
-                                return true
-                            }
-                        }
-
-                        loadUrl("https://messages.google.com/web/conversations")
-                        webViewRef = this
+            if (loadError != null) {
+                Surface(
+                    color = cs.errorContainer,
+                    shape = RoundedCornerShape(16.dp),
+                    modifier = Modifier.fillMaxWidth().padding(12.dp)
+                ) {
+                    Row(
+                        Modifier.padding(14.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(loadError!!, color = cs.onErrorContainer, style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
+                        TextButton(onClick = {
+                            loadError = null
+                            isLoading = true
+                            webViewRef?.loadUrl("https://messages.google.com/web/authentication")
+                        }) { Text("Retry") }
                     }
-                },
-                update = { view -> view.evaluateJavascript(themeCssJs, null) }
-            )
+                }
+            }
+
+            Box(Modifier.weight(1f).fillMaxWidth().background(cs.background)) {
+                AndroidView(
+                    modifier = Modifier.fillMaxSize(),
+                    factory = { ctx ->
+                        WebView(ctx).apply {
+                            layoutParams = ViewGroup.LayoutParams(
+                                ViewGroup.LayoutParams.MATCH_PARENT,
+                                ViewGroup.LayoutParams.MATCH_PARENT
+                            )
+                            isFocusable = true
+                            isFocusableInTouchMode = true
+                            setBackgroundColor(android.graphics.Color.WHITE)
+
+                            CookieManager.getInstance().setAcceptCookie(true)
+                            CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
+
+                            settings.apply {
+                                javaScriptEnabled = true
+                                domStorageEnabled = true
+                                databaseEnabled = true
+                                allowFileAccess = true
+                                allowContentAccess = true
+                                javaScriptCanOpenWindowsAutomatically = true
+                                setSupportMultipleWindows(false)
+                                loadWithOverviewMode = true
+                                useWideViewPort = true
+                                builtInZoomControls = true
+                                displayZoomControls = false
+                                cacheMode = WebSettings.LOAD_DEFAULT
+                                mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
+                                userAgentString = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36"
+                            }
+
+                            webViewClient = object : WebViewClient() {
+                                override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
+                                    val host = request?.url?.host ?: return false
+                                    val allowed = host.endsWith("google.com") ||
+                                        host.endsWith("gstatic.com") ||
+                                        host.endsWith("googleapis.com") ||
+                                        host.endsWith("googleusercontent.com") ||
+                                        host.endsWith("youtube.com") ||
+                                        host == "g.co"
+                                    if (allowed) return false
+                                    try { ctx.startActivity(Intent(Intent.ACTION_VIEW, request.url)) } catch (_: Exception) {}
+                                    return true
+                                }
+
+                                override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
+                                    super.onPageStarted(view, url, favicon)
+                                    isLoading = true
+                                    loadError = null
+                                }
+
+                                override fun onPageFinished(view: WebView?, url: String?) {
+                                    super.onPageFinished(view, url)
+                                    isLoading = false
+                                    CookieManager.getInstance().flush()
+                                    if (url != null && url.contains("/web/conversations")) {
+                                        view?.setBackgroundColor(cs.background.toArgb())
+                                        view?.evaluateJavascript(themeCssJs, null)
+                                    }
+                                }
+
+                                override fun onReceivedError(
+                                    view: WebView?,
+                                    request: WebResourceRequest?,
+                                    error: WebResourceError?
+                                ) {
+                                    super.onReceivedError(view, request, error)
+                                    if (request?.isForMainFrame == true) {
+                                        isLoading = false
+                                        loadError = "RCS Bridge failed (${error?.errorCode}): ${error?.description}"
+                                    }
+                                }
+                            }
+
+                            webChromeClient = object : WebChromeClient() {
+                                override fun onProgressChanged(view: WebView?, newProgress: Int) {
+                                    loadProgress = (newProgress / 100f).coerceIn(0.05f, 1f)
+                                    if (newProgress >= 100) isLoading = false
+                                }
+
+                                override fun onShowFileChooser(
+                                    webView: WebView?,
+                                    callback: ValueCallback<Array<Uri>>?,
+                                    fileChooserParams: FileChooserParams?
+                                ): Boolean {
+                                    fileCallback?.onReceiveValue(null)
+                                    fileCallback = callback
+                                    filePicker.launch("*/*")
+                                    return true
+                                }
+                            }
+
+                            loadUrl("https://messages.google.com/web/authentication")
+                            webViewRef = this
+                        }
+                    }
+                )
+            }
         }
     }
 }

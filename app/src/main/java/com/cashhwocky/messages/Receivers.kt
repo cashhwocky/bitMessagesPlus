@@ -1,6 +1,7 @@
 package com.cashhwocky.messages
 
 import android.Manifest
+import android.app.Activity
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
@@ -14,6 +15,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.IBinder
 import android.provider.Telephony
+import android.telephony.SmsMessage
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
@@ -90,6 +92,53 @@ class SmsReceiver : BroadcastReceiver() {
     }
 }
 
+class SmsSentReceiver : BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent) {
+        val uriStr = intent.getStringExtra("msg_uri") ?: return
+        try {
+            val values = ContentValues().apply {
+                if (resultCode == Activity.RESULT_OK) {
+                    put(Telephony.Sms.TYPE, Telephony.Sms.MESSAGE_TYPE_SENT)
+                } else {
+                    put(Telephony.Sms.TYPE, Telephony.Sms.MESSAGE_TYPE_FAILED)
+                    put(Telephony.Sms.STATUS, Telephony.Sms.STATUS_FAILED)
+                }
+            }
+            context.contentResolver.update(Uri.parse(uriStr), values, null, null)
+            context.contentResolver.notifyChange(Telephony.Sms.CONTENT_URI, null)
+        } catch (_: Exception) {}
+    }
+}
+
+class SmsDeliveredReceiver : BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent) {
+        val uriStr = intent.getStringExtra("msg_uri") ?: return
+        val pdu = intent.getByteArrayExtra("pdu")
+        val format = intent.getStringExtra("format") ?: "3gpp"
+        val delivered = if (pdu != null) {
+            try {
+                val msg = SmsMessage.createFromPdu(pdu, format)
+                msg?.status == Telephony.Sms.STATUS_COMPLETE
+            } catch (_: Exception) {
+                resultCode == Activity.RESULT_OK
+            }
+        } else {
+            resultCode == Activity.RESULT_OK
+        }
+
+        try {
+            val values = ContentValues().apply {
+                put(
+                    Telephony.Sms.STATUS,
+                    if (delivered) Telephony.Sms.STATUS_COMPLETE else Telephony.Sms.STATUS_FAILED
+                )
+            }
+            context.contentResolver.update(Uri.parse(uriStr), values, null, null)
+            context.contentResolver.notifyChange(Telephony.Sms.CONTENT_URI, null)
+        } catch (_: Exception) {}
+    }
+}
+
 class MmsReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         // Required for Android Default SMS app role eligibility
@@ -103,7 +152,7 @@ class RespondService : Service() {
         val number = intent?.data?.schemeSpecificPart?.substringBefore('?')
         val text = intent?.getStringExtra(Intent.EXTRA_TEXT)
         if (!number.isNullOrBlank() && !text.isNullOrBlank()) {
-            try { SmsRepo.send(this, number, text) } catch (_: Exception) {}
+            try { SmsRepo.send(this, number, text, false) } catch (_: Exception) {}
         }
         stopSelf(startId)
         return START_NOT_STICKY

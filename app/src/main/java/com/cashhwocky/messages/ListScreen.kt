@@ -65,7 +65,13 @@ fun Avatar(name: String, size: androidx.compose.ui.unit.Dp = 52.dp, bigText: Boo
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class, ExperimentalFoundationApi::class)
 @Composable
-fun ListScreen(vm: MainVm, onOpen: (Conv) -> Unit, onNew: () -> Unit, onSettings: () -> Unit) {
+fun ListScreen(
+    vm: MainVm,
+    onOpen: (Conv) -> Unit,
+    onNew: () -> Unit,
+    onOpenRcs: () -> Unit,
+    onSettings: () -> Unit
+) {
     val ctx = LocalContext.current
     val haptics = LocalHapticFeedback.current
     val sb = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
@@ -91,7 +97,16 @@ fun ListScreen(vm: MainVm, onOpen: (Conv) -> Unit, onNew: () -> Unit, onSettings
         topBar = {
             LargeFlexibleTopAppBar(
                 title = { Text("Messages") },
-                actions = { IconButton(onSettings) { Icon(Icons.Default.Settings, "Settings") } },
+                actions = {
+                    FilledTonalButton(
+                        onClick = onOpenRcs,
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                        modifier = Modifier.height(34.dp)
+                    ) {
+                        Text("RCS", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                    }
+                    IconButton(onSettings) { Icon(Icons.Default.Settings, "Settings") }
+                },
                 scrollBehavior = sb
             )
         },
@@ -156,11 +171,25 @@ fun ListScreen(vm: MainVm, onOpen: (Conv) -> Unit, onNew: () -> Unit, onSettings
                         ) {
                             Avatar(name, if (compact) 40.dp else 52.dp)
                             Column(Modifier.weight(1f)) {
-                                Text(
-                                    name, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                                    style = MaterialTheme.typography.titleMedium,
-                                    fontWeight = if (c.unread) FontWeight.Bold else FontWeight.Medium
-                                )
+                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    Text(
+                                        name, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                        style = MaterialTheme.typography.titleMedium,
+                                        fontWeight = if (c.unread) FontWeight.Bold else FontWeight.Medium,
+                                        modifier = Modifier.weight(1f, fill = false)
+                                    )
+                                    if (c.isRcs) {
+                                        Surface(color = MaterialTheme.colorScheme.primaryContainer, shape = CircleShape) {
+                                            Text(
+                                                "RCS",
+                                                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                                fontSize = 9.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
+                                            )
+                                        }
+                                    }
+                                }
                                 if (!compact) Text(
                                     if (previews) c.snippet else "Message",
                                     maxLines = 1, overflow = TextOverflow.Ellipsis,

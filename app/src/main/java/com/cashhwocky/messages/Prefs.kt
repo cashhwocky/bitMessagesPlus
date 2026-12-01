@@ -39,6 +39,12 @@ class Prefs(ctx: Context) {
     val notifications = Pref(sp, "notifications", true)
     val confirmDelete = Pref(sp, "confirmDelete", true)
 
+    // RCS & Receipt controls
+    val rcsBridge = Pref(sp, "rcsBridge", false)
+    val rcsRootSync = Pref(sp, "rcsRootSync", false)
+    val deliveryReports = Pref(sp, "deliveryReports", true)
+    val showReceipts = Pref(sp, "showReceipts", true)
+
     var pinnedIds by mutableStateOf(loadPinned())
         private set
 

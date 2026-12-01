@@ -1,14 +1,34 @@
 package com.cashhwocky.messages
 
+import android.app.PendingIntent
 import android.content.ContentValues
 import android.content.Context
+import android.content.Intent
 import android.net.Uri
+import android.os.Build
 import android.provider.ContactsContract
 import android.provider.Telephony
 import android.telephony.SmsManager
 
-data class Conv(val id: Long, val address: String, val snippet: String, val date: Long, val unread: Boolean)
-data class Msg(val id: Long, val body: String, val date: Long, val mine: Boolean)
+enum class MsgStatus { SENDING, SENT, DELIVERED, READ, FAILED }
+
+data class Conv(
+    val id: Long,
+    val address: String,
+    val snippet: String,
+    val date: Long,
+    val unread: Boolean,
+    val isRcs: Boolean = false
+)
+
+data class Msg(
+    val id: Long,
+    val body: String,
+    val date: Long,
+    val mine: Boolean,
+    val status: MsgStatus = MsgStatus.SENT,
+    val isRcs: Boolean = false
+)
 
 object SmsRepo {
     private val names = HashMap<String, String>()
@@ -36,10 +56,22 @@ object SmsRepo {
         val sel = if (thread > 0) "thread_id=?" else "address=?"
         val arg = if (thread > 0) thread.toString() else addr
         ctx.contentResolver.query(
-            Telephony.Sms.CONTENT_URI, arrayOf("_id", "body", "date", "type"),
+            Telephony.Sms.CONTENT_URI, arrayOf("_id", "body", "date", "type", "status"),
             sel, arrayOf(arg), "date ASC"
         )?.use { c ->
-            while (c.moveToNext()) out += Msg(c.getLong(0), c.getString(1) ?: "", c.getLong(2), c.getInt(3) != 1)
+            while (c.moveToNext()) {
+                val type = c.getInt(3)
+                val rawStatus = c.getInt(4)
+                val mine = type != Telephony.Sms.MESSAGE_TYPE_INBOX
+                val status = when {
+                    !mine -> MsgStatus.DELIVERED
+                    type == Telephony.Sms.MESSAGE_TYPE_FAILED || rawStatus == Telephony.Sms.STATUS_FAILED -> MsgStatus.FAILED
+                    type == Telephony.Sms.MESSAGE_TYPE_OUTBOX || type == Telephony.Sms.MESSAGE_TYPE_QUEUED -> MsgStatus.SENDING
+                    rawStatus == Telephony.Sms.STATUS_COMPLETE -> MsgStatus.DELIVERED
+                    else -> MsgStatus.SENT
+                }
+                out += Msg(c.getLong(0), c.getString(1) ?: "", c.getLong(2), mine, status, false)
+            }
         }
         out
     } catch (e: Exception) { emptyList() }
@@ -47,17 +79,55 @@ object SmsRepo {
     fun threadIdFor(ctx: Context, addr: String): Long =
         try { Telephony.Threads.getOrCreateThreadId(ctx, addr) } catch (e: Exception) { 0L }
 
-    fun send(ctx: Context, to: String, text: String) {
-        val sm = ctx.getSystemService(SmsManager::class.java)
-        sm.sendMultipartTextMessage(to, null, sm.divideMessage(text), null, null)
+    fun send(ctx: Context, to: String, text: String, requestDeliveryReport: Boolean = true) {
+        val sm = ctx.getSystemService(SmsManager::class.java) ?: return
+        val parts = sm.divideMessage(text)
+
+        var insertedUri: Uri? = null
         try {
             val v = ContentValues().apply {
-                put(Telephony.Sms.ADDRESS, to); put(Telephony.Sms.BODY, text)
-                put(Telephony.Sms.DATE, System.currentTimeMillis()); put(Telephony.Sms.READ, 1)
-                put(Telephony.Sms.TYPE, Telephony.Sms.MESSAGE_TYPE_SENT)
+                put(Telephony.Sms.ADDRESS, to)
+                put(Telephony.Sms.BODY, text)
+                put(Telephony.Sms.DATE, System.currentTimeMillis())
+                put(Telephony.Sms.READ, 1)
+                put(Telephony.Sms.TYPE, Telephony.Sms.MESSAGE_TYPE_OUTBOX)
+                put(
+                    Telephony.Sms.STATUS,
+                    if (requestDeliveryReport) Telephony.Sms.STATUS_PENDING else Telephony.Sms.STATUS_NONE
+                )
             }
-            ctx.contentResolver.insert(Telephony.Sms.Sent.CONTENT_URI, v)
+            insertedUri = ctx.contentResolver.insert(Telephony.Sms.Sent.CONTENT_URI, v)
         } catch (_: Exception) { /* only works while default SMS app */ }
+
+        val mutFlag = if (Build.VERSION.SDK_INT >= 31) PendingIntent.FLAG_MUTABLE else 0
+        val reqBase = (System.currentTimeMillis() and 0xFFFFFF).toInt()
+        val sentIntents = ArrayList<PendingIntent>(parts.size)
+        val deliveryIntents = if (requestDeliveryReport) ArrayList<PendingIntent>(parts.size) else null
+
+        for (i in parts.indices) {
+            val sentIntent = Intent(ctx, SmsSentReceiver::class.java).apply {
+                insertedUri?.let { putExtra("msg_uri", it.toString()) }
+            }
+            sentIntents.add(
+                PendingIntent.getBroadcast(
+                    ctx, reqBase + i, sentIntent,
+                    PendingIntent.FLAG_UPDATE_CURRENT or mutFlag
+                )
+            )
+            if (deliveryIntents != null) {
+                val delivIntent = Intent(ctx, SmsDeliveredReceiver::class.java).apply {
+                    insertedUri?.let { putExtra("msg_uri", it.toString()) }
+                }
+                deliveryIntents.add(
+                    PendingIntent.getBroadcast(
+                        ctx, reqBase + 1000 + i, delivIntent,
+                        PendingIntent.FLAG_UPDATE_CURRENT or mutFlag
+                    )
+                )
+            }
+        }
+
+        sm.sendMultipartTextMessage(to, null, parts, sentIntents, deliveryIntents)
     }
 
     fun markRead(ctx: Context, thread: Long) {

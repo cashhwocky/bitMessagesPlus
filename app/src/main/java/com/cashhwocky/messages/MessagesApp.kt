@@ -57,14 +57,22 @@ fun MessagesApp(vm: MainVm, startAddr: String?) {
         }
     ) {
         composable("list") {
-            ListScreen(
-                vm = vm,
-                onOpen = { conv ->
-                    nav.navigate("chat/${conv.id}/${Uri.encode(conv.address)}")
-                },
-                onNew = { nav.navigate("new") },
-                onSettings = { nav.navigate("settings") }
-            )
+            if (vm.prefs.rcsBridge.value) {
+                RcsBridgeScreen(
+                    onSwitchToNative = { vm.prefs.rcsBridge.set(false) },
+                    onOpenSettings = { nav.navigate("settings") }
+                )
+            } else {
+                ListScreen(
+                    vm = vm,
+                    onOpen = { conv ->
+                        nav.navigate("chat/${conv.id}/${Uri.encode(conv.address)}")
+                    },
+                    onNew = { nav.navigate("new") },
+                    onOpenRcs = { vm.prefs.rcsBridge.set(true) },
+                    onSettings = { nav.navigate("settings") }
+                )
+            }
         }
         composable(
             route = "chat/{id}/{addr}",

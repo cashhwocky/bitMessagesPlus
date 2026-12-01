@@ -20,6 +20,7 @@ class MainVm(private val app: Application) : AndroidViewModel(app) {
     var msgs by mutableStateOf<List<Msg>>(emptyList())
     var loaded by mutableStateOf(false)
     var forwardDraft by mutableStateOf("")
+    var rootStatus by mutableStateOf("Tap toggle to check root + Jibe RCS DB")
     private var curId = -1L
     private var curAddr = ""
 
@@ -29,15 +30,34 @@ class MainVm(private val app: Application) : AndroidViewModel(app) {
 
     init {
         try { app.contentResolver.registerContentObserver(Uri.parse("content://sms"), true, obs) } catch (_: Exception) {}
+        if (prefs.rcsRootSync.value) checkRootStatus()
     }
     override fun onCleared() {
         try { app.contentResolver.unregisterContentObserver(obs) } catch (_: Exception) {}
     }
 
+    fun checkRootStatus() = viewModelScope.launch {
+        rootStatus = withContext(Dispatchers.IO) { RcsRootEngine.checkRootAndBugle() }
+    }
+
     fun refresh() = viewModelScope.launch {
-        val t = withContext(Dispatchers.IO) { SmsRepo.threads(app) }
-        threads = t; loaded = true
-        if (curAddr.isNotEmpty()) msgs = withContext(Dispatchers.IO) { SmsRepo.messages(app, curId, curAddr) }
+        val rawThreads = withContext(Dispatchers.IO) { SmsRepo.threads(app) }
+        val rcsIds = if (prefs.rcsRootSync.value) {
+            withContext(Dispatchers.IO) { RcsRootEngine.getRcsThreadIds(app) }
+        } else emptySet()
+
+        threads = rawThreads.map { it.copy(isRcs = it.id in rcsIds) }
+        loaded = true
+
+        if (curAddr.isNotEmpty()) {
+            val smsList = withContext(Dispatchers.IO) { SmsRepo.messages(app, curId, curAddr) }
+            msgs = if (prefs.rcsRootSync.value) {
+                val rcsList = withContext(Dispatchers.IO) { RcsRootEngine.readThreadMessages(app, curId, curAddr) }
+                RcsRootEngine.mergeMessages(smsList, rcsList)
+            } else {
+                smsList
+            }
+        }
     }
 
     fun open(id: Long, addr: String) {
@@ -51,11 +71,13 @@ class MainVm(private val app: Application) : AndroidViewModel(app) {
     fun send(text: String) {
         val a = curAddr; val t = text.trim()
         if (a.isEmpty() || t.isEmpty()) return
+        val wantDelivery = prefs.deliveryReports.value
         viewModelScope.launch(Dispatchers.IO) {
-            try { SmsRepo.send(app, a, t) } catch (_: Exception) {}
+            try { SmsRepo.send(app, a, t, wantDelivery) } catch (_: Exception) {}
             withContext(Dispatchers.Main) {
-                if (msgs.none { it.body == t && it.mine && System.currentTimeMillis() - it.date < 5000 })
-                    msgs = msgs + Msg(-System.nanoTime(), t, System.currentTimeMillis(), true)
+                if (msgs.none { it.body == t && it.mine && System.currentTimeMillis() - it.date < 5000 }) {
+                    msgs = msgs + Msg(-System.nanoTime(), t, System.currentTimeMillis(), true, MsgStatus.SENT, false)
+                }
             }
         }
     }

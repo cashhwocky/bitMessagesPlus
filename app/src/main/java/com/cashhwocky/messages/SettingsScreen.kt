@@ -76,10 +76,38 @@ fun SettingsScreen(vm: MainVm, onBack: () -> Unit) {
         }
     ) { pad ->
         Column(Modifier.padding(pad).verticalScroll(rememberScrollState()).padding(bottom = 32.dp)) {
+            Group("RCS & Read Receipts") {
+                SwitchRow(
+                    title = "Live Carrier RCS Bridge",
+                    sub = "Pairs to Google Messages for true E2EE RCS, iPhone RCS, reactions & live read receipts",
+                    checked = p.rcsBridge.value
+                ) { p.rcsBridge.set(it) }
+                SwitchRow(
+                    title = "Root Jibe RCS Sync (Native UI)",
+                    sub = vm.rootStatus,
+                    checked = p.rcsRootSync.value
+                ) { enabled ->
+                    p.rcsRootSync.set(enabled)
+                    if (enabled) {
+                        vm.checkRootStatus()
+                        vm.refresh()
+                    }
+                }
+                SwitchRow(
+                    title = "Carrier SMS Delivery Reports",
+                    sub = "Request delivery confirmations from carrier for outgoing SMS",
+                    checked = p.deliveryReports.value
+                ) { p.deliveryReports.set(it) }
+                SwitchRow(
+                    title = "Checkmarks under messages",
+                    sub = "Single check when delivered, double check when read",
+                    checked = p.showReceipts.value
+                ) { p.showReceipts.set(it) }
+            }
             Group("Default app") {
                 Row2(
-                    if (isDefault) "Messages is your default SMS app" else "Not your default SMS app",
-                    "Needed to send, receive and delete messages.",
+                    if (isDefault) "bitMessagesPlus is your default SMS app" else "Not your default SMS app",
+                    "Keep Google Messages default for Live RCS Bridge, or set bitMessagesPlus default for native SMS.",
                     trailing = if (isDefault) null else ({
                         FilledTonalButton({
                             val i = if (Build.VERSION.SDK_INT >= 29)
@@ -110,7 +138,7 @@ fun SettingsScreen(vm: MainVm, onBack: () -> Unit) {
                     p.dynamic.value, Build.VERSION.SDK_INT >= 31) { p.dynamic.set(it) }
                 Surface(color = MaterialTheme.colorScheme.surfaceContainer) {
                     Column(Modifier.padding(16.dp).fillMaxWidth()) {
-                        Text("Text size Â· ${(p.textScale.value * 100).toInt()}%", style = MaterialTheme.typography.bodyLarge)
+                        Text("Text size · ${(p.textScale.value * 100).toInt()}%", style = MaterialTheme.typography.bodyLarge)
                         Slider(p.textScale.value, { p.textScale.set(it) }, valueRange = 0.8f..1.4f, steps = 5)
                     }
                 }
@@ -129,7 +157,7 @@ fun SettingsScreen(vm: MainVm, onBack: () -> Unit) {
                 })
             }
             Group("About") {
-                Row2("bitMessagesPlus", "Version 0.1-beta")
+                Row2("bitMessagesPlus", "Version 0.3-rcs")
                 Row2("Source code", "github.com/cashhwocky/bitMessagesPlus", onClick = {
                     ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/cashhwocky/bitMessagesPlus")))
                 })

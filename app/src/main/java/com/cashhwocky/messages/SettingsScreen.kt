@@ -110,7 +110,7 @@ fun SettingsScreen(vm: MainVm, onBack: () -> Unit) {
                     p.dynamic.value, Build.VERSION.SDK_INT >= 31) { p.dynamic.set(it) }
                 Surface(color = MaterialTheme.colorScheme.surfaceContainer) {
                     Column(Modifier.padding(16.dp).fillMaxWidth()) {
-                        Text("Text size · ${(p.textScale.value * 100).toInt()}%", style = MaterialTheme.typography.bodyLarge)
+                        Text("Text size Â· ${(p.textScale.value * 100).toInt()}%", style = MaterialTheme.typography.bodyLarge)
                         Slider(p.textScale.value, { p.textScale.set(it) }, valueRange = 0.8f..1.4f, steps = 5)
                     }
                 }
@@ -129,9 +129,9 @@ fun SettingsScreen(vm: MainVm, onBack: () -> Unit) {
                 })
             }
             Group("About") {
-                Row2("Messages BETA", "Version 0.1-beta")
-                Row2("Source code", "github.com/cashhwocky/MessagesBETA", onClick = {
-                    ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/cashhwocky/MessagesBETA")))
+                Row2("bitMessagesPlus", "Version 0.1-beta")
+                Row2("Source code", "github.com/cashhwocky/bitMessagesPlus", onClick = {
+                    ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/cashhwocky/bitMessagesPlus")))
                 })
             }
         }
